@@ -1,0 +1,16 @@
+{
+  "--install --add-users` from a sites folder (dev, test, sandboxes, demos):": "--install --add-users` من مجلد مواقع (dev وtest وsandboxes وdemos):",
+  ".ddev.site. `--install` adds the notebooks of the step pack @webship-js/jupyter-steps (a tea shop with": ".ddev.site. و`--install` يضيف دفاتر حزمة الخطوات @webship-js/jupyter-steps (متجر شاي ببيانات",
+  "` its jupyter command, `--restart` starts it again, `--logs` shows its log (no token),": "` أمر jupyter الخاص به، و`--restart` يشغّله من جديد، و`--logs` يعرض سجلّه (بلا الرمز)،",
+  "` runs pip with its Python, `--python": "` يشغّل pip ببايثون الخادم، و`--python",
+  "` says what the server is; `--pip": "` يعرض ما هو الخادم؛ `--pip",
+  "` sets up webship-js with the Jupyter step pack; `--run` runs the suite.": "` يُعدّ webship-js مع حزمة خطوات Jupyter؛ و`--run` يشغّل مجموعة الاختبارات.",
+  "`bash cmd-jupyter-project.sh": "`bash cmd-jupyter-project.sh",
+  "`bash cmd-tools-jupyter-cli.sh": "`bash cmd-tools-jupyter-cli.sh",
+  "`bash cmd-tools-testing.sh": "`bash cmd-tools-testing.sh",
+  "jupyter` gives it later.": "jupyter` يمنحه لاحقًا.",
+  "runs its Python, `--jupyter": "يشغّل بايثون الخادم، و`--jupyter",
+  "user in tests); without it the login is held, and `cmd-tools-add-users.sh": "user في الاختبارات)؛ ومن دونه يبقى الدخول مقفلًا، و`cmd-tools-add-users.sh",
+  "Jupyter": "Jupyter",
+  "A builder for JupyterLab notebook servers (with the test notebooks of its step pack and its one login), and the tools of its container": "منشئ لخوادم دفاتر JupyterLab (مع دفاتر الاختبار من حزمة خطواته ودخوله الوحيد)، وأدوات حاويته"
+}
