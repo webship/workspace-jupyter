@@ -502,6 +502,12 @@ if js and 'ignore:' not in js.group(2):
     inner = js.group(2).rstrip()
     src = src[:js.start(2)] + inner + ", ignore: 'status of (401|403)' " + src[js.end(2):]
     print('  %s: the console lines of a refused login and an ended session left out' % os.path.basename(cucumber_file))
+elif not re.search(r"^[ \t]*javascript:", src, re.M):
+    world = re.search(r"^([ \t]*)worldParameters:[ \t]*\{[ \t]*$", src, re.M)
+    pad = world.group(1) + '  '
+    src = (src[:world.end()] + '\n' + pad + "// JavaScript errors of the page; the browser's lines for a refused login (401) and an ended session (403) left out.\n"
+           + pad + "javascript: { mode: process.env.WEBSHIP_JS_ERROR_MODE || 'warn', levels: ['error'], ignore: 'status of (401|403)' }," + src[world.end():])
+    print('  %s: the console lines of a refused login and an ended session left out' % os.path.basename(cucumber_file))
 
 # The address the suite opens when LAUNCH_URL is not set: the placeholder of the scaffold becomes the server's.
 placeholder = "process.env.LAUNCH_URL || 'http://localhost:8080'"

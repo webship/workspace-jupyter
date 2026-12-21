@@ -162,6 +162,15 @@ test('the testing hook adds the pack, the tags, the login, the run length, the c
   assert.strictEqual(fs.readFileSync(path.join(p.dir, 'cucumber.js'), 'utf8'), cucumber, 'the second run changes nothing in cucumber.js');
 });
 
+test('the testing hook gives a scaffold with no javascript setting one that leaves the login noise out', () => {
+  const p = project('jupyter');
+  const r = bash(`testing_configure_jupyter "${p.dir}"`, { WORKSPACE_ROOT: p.root, WORKSPACE_SCRIPTS: p.scripts, doc_name: 'dev', PROJECT_NAME: 'site1' });
+  assert.strictEqual(r.status, 0, r.stderr);
+  const cucumber = fs.readFileSync(path.join(p.dir, 'cucumber.js'), 'utf8');
+  assert.match(cucumber, /javascript: \{ mode: process\.env\.WEBSHIP_JS_ERROR_MODE \|\| 'warn', levels: \['error'\], ignore: 'status of \(401\|403\)' \},/);
+  assert.strictEqual((cucumber.match(/javascript:/g) || []).length, 1, 'one javascript setting');
+});
+
 test('a server built without --install: the hook says its first feature needs the notebooks', () => {
   const p = project('jupyter', false);
   const r = bash(`testing_configure_jupyter "${p.dir}"`, { WORKSPACE_ROOT: p.root, WORKSPACE_SCRIPTS: p.scripts, doc_name: 'dev', PROJECT_NAME: 'site1' });
