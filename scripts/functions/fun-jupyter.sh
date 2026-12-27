@@ -35,6 +35,13 @@ readonly JUPYTER_DEFAULT_PYTHON='3.12';
 # The port the server listens on in the web container.
 readonly JUPYTER_PORT='8888';
 
+# The uv the server's Python and packages are installed with: a pinned release from its release archive, checked
+# against its sha256 before it is unpacked (never a script piped into a shell). A newer one: its version and the
+# sha256 of both archives (uv-<arch>-unknown-linux-gnu.tar.gz.sha256 on the release page).
+readonly JUPYTER_UV_RELEASE='0.14.0';
+readonly JUPYTER_UV_SHA256_X86_64='5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9';
+readonly JUPYTER_UV_SHA256_AARCH64='8c02faed8eca1fba99194a9ee56c4795ff78d894bb28559cc2898257d7a88fef';
+
 # The test token of the server (the step pack's cucumber.js names it): a test value of a local site.
 readonly JUPYTER_TEST_TOKEN='webship-test-token';
 
@@ -112,9 +119,10 @@ YAMLEOF
   cat > "${project_path}/.jupyter/serve.sh" <<'SHEOF'
 #!/usr/bin/env bash
 # Runs the notebook server of the project, with its token read from a 0600 file and the configuration of the
-# project only. It waits for the install rather than fail. Written by the Jupyter builder of the workspace.
+# project only. Before the install is there it stops at once: the builder starts it again when it is. Written by the
+# Jupyter builder of the workspace.
 here=/var/www/html
-cd "$here" && [ -x .venv/bin/jupyter-lab ] && [ -s .jupyter/password.hash ] && [ -s .jupyter/token ] || { sleep 5; exit 1; }
+cd "$here" && [ -x .venv/bin/jupyter-lab ] && [ -s .jupyter/password.hash ] && [ -s .jupyter/token ] || exit 1
 JUPYTER_TOKEN="$(cat .jupyter/token)"
 export JUPYTER_TOKEN
 export JUPYTER_ROOT="$here/notebooks" JUPYTER_PASSWORD_HASH_FILE="$here/.jupyter/password.hash"
@@ -153,16 +161,16 @@ function jupyter_restart() {
   ddev exec "supervisorctl restart webextradaemons:jupyter >/dev/null 2>&1; true" < /dev/null ;
 }
 
-# Wait until the server answers on its own port (its version, which needs no login).
+# Wait until the server answers on its own port (its version, which needs no login): curl asks again every two
+# seconds until it answers, for up to plugin_jupyter_wait seconds (core/config/plugin.jupyter.settings.yml, 300 by
+# default).
 function jupyter_wait() {
-  local attempt ;
-  for attempt in $(seq 1 150) ; do
-    if ddev exec "curl -fsS -o /dev/null http://127.0.0.1:${JUPYTER_PORT}/api" < /dev/null > /dev/null 2>&1 ; then
-      return 0 ;
-    fi
-    sleep 2 ;
-  done
-  echo "The server did not answer; the last lines of the web container:" ;
+  local limit="${plugin_jupyter_wait:-300}" ;
+  [[ "${limit}" =~ ^[1-9][0-9]*$ ]] || limit=300 ;
+  if ddev exec "curl -fsS -o /dev/null --retry ${limit} --retry-delay 2 --retry-all-errors --retry-max-time ${limit} --max-time 10 http://127.0.0.1:${JUPYTER_PORT}/api" < /dev/null > /dev/null 2>&1 ; then
+    return 0 ;
+  fi
+  echo "The server did not answer within ${limit} s; the last lines of the web container:" ;
   ddev logs -s web --tail 40 < /dev/null 2>&1 | tail -40 ;
   return 1 ;
 }
@@ -245,13 +253,24 @@ function jupyter_add_site() {
   printf 'jupyterlab==%s\nnotebook==%s\n' "${lab}" "${notebook}" > "${project_path}/requirements.txt" ;
 }
 
-# The server's own Python and packages, in the project folder: uv in .uv/, Python in .python/, the packages
-# of requirements.txt in .venv/, then the settings overrides in their place.
+# The command, run in the web container, that puts the pinned uv in .uv/ of the project: kept when it is that release
+# already, else its release archive for the container's machine, checked against its sha256, then unpacked.
+function jupyter_uv_command() {
+  local base="https://github.com/astral-sh/uv/releases/download/${JUPYTER_UV_RELEASE}" ;
+  printf '%s' "cd /var/www/html && mkdir -p .uv && if [ \"\$(.uv/uv --version 2>/dev/null | cut -d' ' -f2)\" != '${JUPYTER_UV_RELEASE}' ] ; then"
+  printf '%s' " ( case \"\$(uname -m)\" in x86_64) t=x86_64-unknown-linux-gnu ; s=${JUPYTER_UV_SHA256_X86_64} ;; aarch64|arm64) t=aarch64-unknown-linux-gnu ; s=${JUPYTER_UV_SHA256_AARCH64} ;; *) echo \"No uv archive for \$(uname -m).\" ; exit 1 ;; esac"
+  printf '%s' " && curl -fsSL --retry 4 --retry-delay 5 --retry-all-errors -o .uv/uv.tar.gz ${base}/uv-\${t}.tar.gz"
+  printf '%s' " && echo \"\${s}  .uv/uv.tar.gz\" | sha256sum -c --quiet - && tar -xzf .uv/uv.tar.gz -C .uv --strip-components=1 uv-\${t}/uv"
+  printf '%s' " ) ; rc=\$? ; rm -f .uv/uv.tar.gz ; [ \${rc} = 0 ] ; fi"
+}
+
+# The server's own Python and packages, in the project folder: uv (pinned, its archive checked) in .uv/, Python in
+# .python/, the packages of requirements.txt in .venv/, then the settings overrides in their place.
 function jupyter_install() {
   local python="$1" ;
-  echo "Installing the server's Python (${python}) and packages with uv, in the project folder." ;
-  jupyter_exec "cd /var/www/html && mkdir -p .uv && { [ -x .uv/uv ] || curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/var/www/html/.uv UV_NO_MODIFY_PATH=1 sh > /dev/null; }" \
-    || { echo "uv could not be fetched." ; return 1 ; } ;
+  echo "Installing the server's Python (${python}) and packages with uv ${JUPYTER_UV_RELEASE}, in the project folder." ;
+  jupyter_exec "$(jupyter_uv_command)" \
+    || { echo "uv ${JUPYTER_UV_RELEASE} could not be fetched, or its archive is not the one this plugin pins." ; return 1 ; } ;
   jupyter_exec "cd /var/www/html && UV_HTTP_TIMEOUT=300 .uv/uv venv --quiet --allow-existing --python ${python} .venv && UV_HTTP_TIMEOUT=300 .uv/uv pip install --quiet --python .venv/bin/python -r requirements.txt" \
     || { echo "The server's packages could not be installed." ; return 1 ; } ;
   jupyter_exec "cd /var/www/html && mkdir -p .venv/share/jupyter/lab/settings && cp .jupyter/overrides.json .venv/share/jupyter/lab/settings/overrides.json" || return 1 ;
@@ -297,17 +316,17 @@ function jupyter_build() {
 
   cd ${WORKSPACE_ROOT}/${doc_name} || exit 1 ;
 
-  drop_database ;
+  jupyter_ddev_locked drop_database ;
   rm -rf "${PROJECT_NAME}" ;
   mkdir -p "${PROJECT_NAME}" ;
   cd "${project_path}" || exit 1 ;
 
   # A generic web server with no database container: the server answers by itself. Node.js is the
   # workspace's rule for every project (npm fetches the test site, and the testing setup runs on it).
-  ddev config --project-type=generic --webserver-type=generic --docroot="" --project-name=${PROJECT_NAME} \
+  jupyter_ddev_locked ddev config --project-type=generic --webserver-type=generic --docroot="" --project-name=${PROJECT_NAME} \
     --omit-containers=db --nodejs-version=$(ddev_nodejs_version) < /dev/null || exit 1 ;
   jupyter_write_ddev_config "${project_path}" "${lab}" "${notebook}" "${python}" || exit 1 ;
-  ddev_up start -y || exit 1 ;
+  jupyter_ddev_locked ddev_up start -y || exit 1 ;
 
   jupyter_add_site "${project_path}" "${lab}" "${notebook}" "${INSTALL}" || exit 1 ;
   jupyter_install "${python}" || exit 1 ;
@@ -378,7 +397,7 @@ function jupyter_cli_tool() {
   jupyter_enter_project || exit 1 ;
 
   if ! ddev describe -j 2>/dev/null | grep -q '"status":"running"' ; then
-    ddev start -y < /dev/null || exit 1 ;
+    jupyter_ddev_locked ddev start -y < /dev/null || exit 1 ;
   fi
 
   if [ ! "${PIP}" == '_none_' ] ; then
@@ -528,4 +547,30 @@ PYEOF
   if ! jupyter_is_installed "${project_path}" ; then
     echo "  the server was built without --install: it has none of the step pack's notebooks, and site.feature needs them" ;
   fi
+}
+
+# One ddev config, start, restart or delete at a time on this machine: each one can recreate DDEV's shared router,
+# and two at once can leave it removed, taking every *.ddev.site address down. The lock is the one the dashboard and
+# the core's ddev wrapper hold (WORKSPACE_DDEV_LOCK names another file); a caller that holds it already says so with
+# DDEV_ROUTER_LOCK_HELD, and then it is not taken again. The wait for it is plugin_jupyter_lock_wait seconds
+# (core/config/plugin.jupyter.settings.yml, 1800 by default). With no flock on the machine the command runs as before.
+function jupyter_ddev_locked() {
+  local lock="${WORKSPACE_DDEV_LOCK:-${WORKSPACE_ROOT}/.ddev-router.lock}" wait="${plugin_jupyter_lock_wait:-1800}" fd rc ;
+  [[ "${wait}" =~ ^[0-9]+$ ]] || wait=1800 ;
+  if [ -n "${DDEV_ROUTER_LOCK_HELD:-}" ] || ! command -v flock > /dev/null 2>&1 || ! { exec {fd}>> "${lock}" ; } 2> /dev/null ; then
+    "$@" ;
+    return $? ;
+  fi
+  if ! flock -x -n "${fd}" ; then
+    echo "Waiting for another ddev config or start on this machine to finish (${lock})." ;
+    if ! flock -x -w "${wait}" "${fd}" ; then
+      exec {fd}>&- ;
+      echo "The ddev lock ${lock} was not free after ${wait} s." ;
+      return 1 ;
+    fi
+  fi
+  ( exec {fd}>&- ; export DDEV_ROUTER_LOCK_HELD=1 ; "$@" ) ;
+  rc=$? ;
+  exec {fd}>&- ;
+  return ${rc} ;
 }
